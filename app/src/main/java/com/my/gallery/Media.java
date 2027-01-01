@@ -8,7 +8,7 @@ import java.util.*;
 
 class Media {
     final long id; final boolean video;
-    String name = "", folder = ""; long size, created, modified;
+    String name = "", folder = "", path = ""; long size, created, modified;
     Media(long id, boolean video) { this.id = id; this.video = video; }
     static List<Media> shown = new ArrayList<>();
 
