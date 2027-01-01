@@ -1,6 +1,8 @@
 package com.my.gallery;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.media.AudioManager;
+import android.media.MediaPlayer;
 import android.text.InputType;
 import android.content.Intent;
 import android.os.Bundle;
@@ -14,6 +16,12 @@ public class ViewerActivity extends Activity {
     private VideoView video;
     private Button fav, edit;
     private GestureDetector swipe;
+    private Button speed;
+    private MediaPlayer player;
+    private int speedAt = 2, startVolume;
+    private float startBright;
+    private boolean vertical;
+    private static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f};
 
     public void onCreate(Bundle s) {
         super.onCreate(s);
@@ -30,12 +38,45 @@ public class ViewerActivity extends Activity {
         LinearLayout bar = new LinearLayout(this);
         Media.button(bar, "◀", v -> move(-1));
         fav = Media.button(bar, "♡", v -> toggle());
-        edit = Media.button(bar, "Edit", v -> startActivity(new Intent(this, EditActivity.class).setData(Media.shown.get(pos).uri())));
+        edit = Media.button(bar, "Edit", v -> {
+            if (Media.shown.get(pos).video) trimDialog();
+            else startActivity(new Intent(this, EditActivity.class).setData(Media.shown.get(pos).uri()));
+        });
         Media.button(bar, "🔒", v -> unlock());
+        speed = Media.button(bar, "1x", v -> {
+            speedAt = (speedAt + 1) % SPEEDS.length;
+            applySpeed();
+        });
         Media.button(bar, "▶", v -> move(1));
         root.addView(bar);
         setContentView(root);
         swipe = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            public boolean onDown(MotionEvent e) {
+                vertical = false;
+                startVolume = audio().getStreamVolume(AudioManager.STREAM_MUSIC);
+                float now = getWindow().getAttributes().screenBrightness;
+                startBright = now < 0 ? 0.5f : now;
+                return true;
+            }
+            public boolean onScroll(MotionEvent a, MotionEvent b, float dx, float dy) {
+                if (a == null || video.getVisibility() != View.VISIBLE) return false;
+                float up = a.getY() - b.getY();
+                if (!vertical && (Math.abs(up) < 40 || Math.abs(up) < Math.abs(b.getX() - a.getX()))) return false;
+                vertical = true;
+                float part = up / Math.max(1, video.getRootView().getHeight() * 0.6f);
+                if (a.getRawX() < getResources().getDisplayMetrics().widthPixels / 2f) {
+                    WindowManager.LayoutParams w = getWindow().getAttributes();
+                    w.screenBrightness = Math.max(0.01f, Math.min(1f, startBright + part));
+                    getWindow().setAttributes(w);
+                    hint("Brightness " + Math.round(w.screenBrightness * 100) + "%");
+                } else {
+                    int max = audio().getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                    int v = Math.max(0, Math.min(max, startVolume + Math.round(part * max)));
+                    audio().setStreamVolume(AudioManager.STREAM_MUSIC, v, 0);
+                    hint("Volume " + v * 100 / max + "%");
+                }
+                return true;
+            }
             public boolean onDoubleTap(MotionEvent e) { toggle(); return true; }
             public boolean onSingleTapConfirmed(MotionEvent e) { if (video.getVisibility() == View.VISIBLE) mc.show(); return true; }
             public boolean onFling(MotionEvent a, MotionEvent b, float vx, float vy) {
@@ -45,7 +86,45 @@ public class ViewerActivity extends Activity {
         });
         stage.setOnTouchListener((v, e) -> { swipe.onTouchEvent(e); return true; });
         video.setOnTouchListener((v, e) -> { swipe.onTouchEvent(e); return true; });
+        video.setOnPreparedListener(p -> { player = p; applySpeed(); });
         show();
+    }
+
+    private Toast toast;
+    private void hint(String text) {
+        if (toast != null) toast.cancel();
+        toast = Toast.makeText(this, text, Toast.LENGTH_SHORT); toast.show();
+    }
+    private AudioManager audio() { return (AudioManager) getSystemService(AUDIO_SERVICE); }
+
+    private void applySpeed() {
+        speed.setText(SPEEDS[speedAt] + "x");
+        if (player != null) try { player.setPlaybackParams(player.getPlaybackParams().setSpeed(SPEEDS[speedAt])); }
+        catch (Exception e) { hint("This speed is not supported"); }
+    }
+
+    private void trimDialog() {
+        Media m = Media.shown.get(pos);
+        int total = Math.max(0, video.getDuration() / 1000);
+        LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
+        EditText from = new EditText(this), to = new EditText(this);
+        from.setHint("Start (seconds)"); to.setHint("End (seconds)");
+        from.setInputType(InputType.TYPE_CLASS_NUMBER); to.setInputType(InputType.TYPE_CLASS_NUMBER);
+        from.setText("0"); to.setText("" + total);
+        box.addView(from); box.addView(to);
+        new AlertDialog.Builder(this).setTitle("Trim video").setView(box).setNegativeButton("Cancel", null)
+                .setPositiveButton("Save copy", (d, w) -> {
+                    try {
+                        long a = Long.parseLong(from.getText().toString()), b = Long.parseLong(to.getText().toString());
+                        if (b <= a) { hint("End must be after start"); return; }
+                        hint("Saving…");
+                        new Thread(() -> {
+                            String result = Trim.save(this, m.uri(), a * 1000000, b * 1000000)
+                                    ? "Saved in Movies/MyGallery" : "Could not trim this video";
+                            runOnUiThread(() -> hint(result));
+                        }).start();
+                    } catch (NumberFormatException e) { hint("Enter numbers"); }
+                }).show();
     }
 
     private void toggle() {
@@ -78,10 +157,10 @@ public class ViewerActivity extends Activity {
 
     private void show() {
         Media m = Media.shown.get(pos);
-        video.stopPlayback();
+        video.stopPlayback(); player = null; speedAt = 2; speed.setText("1x");
+        speed.setEnabled(m.video);
         video.setVisibility(m.video ? View.VISIBLE : View.GONE);
         image.setVisibility(m.video ? View.GONE : View.VISIBLE);
-        edit.setEnabled(!m.video);
         fav.setText(m.isFav(this) ? "♥" : "♡");
         if (m.video) { video.setVideoURI(m.uri()); video.start(); }
         else try { image.setImageBitmap(getContentResolver().loadThumbnail(m.uri(), new Size(2048, 2048), null)); }

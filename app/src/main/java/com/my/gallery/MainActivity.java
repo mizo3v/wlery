@@ -1,6 +1,7 @@
 package com.my.gallery;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.text.format.Formatter;
 import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Bitmap;
@@ -21,6 +22,7 @@ public class MainActivity extends Activity {
     private int tab = 0, size, sort = 0;
     private static final String[] SORTS = {"Date created", "Date modified", "Size", "Name"};
     private String folder;
+    private int folderSort = 0;
     private Runnable pending;
     private long pendingId;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -74,22 +76,30 @@ public class MainActivity extends Activity {
                 : sort == 2 ? Comparator.comparingLong((Media m) -> m.size).reversed()
                 : Comparator.comparing((Media m) -> m.name, String.CASE_INSENSITIVE_ORDER);
         list.sort(order);
-        info.setText("v2 · " + (folder == null ? "All folders" : folder) + " · " + list.size() + " items · " + SORTS[sort]);
+        info.setText("v3 · " + (folder == null ? "All folders" : folder) + " · " + list.size() + " items · " + SORTS[sort]);
         adapter.notifyDataSetChanged();
     }
 
     private void chooseFolder() {
         String keep = folder; int keepTab = tab;
         folder = null; tab = 0; load();
-        TreeMap<String, Integer> counts = new TreeMap<>();
-        for (Media m : list) counts.merge(m.folder, 1, Integer::sum);
+        Map<String, long[]> info = new HashMap<>(); // count, last modified, size
+        for (Media m : list) {
+            long[] f = info.computeIfAbsent(m.folder, k -> new long[3]);
+            f[0]++; f[1] = Math.max(f[1], m.modified); f[2] += m.size;
+        }
         folder = keep; tab = keepTab; load();
-        List<String> names = new ArrayList<>(counts.keySet()), labels = new ArrayList<>();
+        List<String> names = new ArrayList<>(info.keySet()), labels = new ArrayList<>();
+        names.sort(String.CASE_INSENSITIVE_ORDER);
+        if (folderSort == 0) names.sort((x, y) -> Long.compare(info.get(y)[1], info.get(x)[1]));
+        if (folderSort == 2) names.sort((x, y) -> Long.compare(info.get(y)[2], info.get(x)[2]));
         labels.add("All folders");
-        for (String n : names) labels.add(n + " (" + counts.get(n) + ")");
-        new AlertDialog.Builder(this).setTitle("Folders").setItems(labels.toArray(new String[0]), (d, i) -> {
-            folder = i == 0 ? null : names.get(i - 1); load();
-        }).show();
+        for (String n : names) labels.add(n + "  (" + info.get(n)[0] + " · " + Formatter.formatShortFileSize(this, info.get(n)[2]) + ")");
+        String[] by = {"Last modified", "Name", "Size"};
+        new AlertDialog.Builder(this).setTitle("Folders by " + by[folderSort].toLowerCase())
+                .setItems(labels.toArray(new String[0]), (d, i) -> { folder = i == 0 ? null : names.get(i - 1); load(); })
+                .setNeutralButton("Change order", (d, w) -> { folderSort = (folderSort + 1) % 3; chooseFolder(); })
+                .show();
     }
 
     private void chooseSort() {
