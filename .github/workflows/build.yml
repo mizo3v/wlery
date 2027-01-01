@@ -11,5 +11,4 @@ jobs:
         with: { gradle-version: '8.7' }
       - run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
-        with: { name: MyGallery-apk, path: app/build/outputs/apk/debug/app-debug.apk }
- v
+        with: { name: wlery-v2-apk, path: app/build/outputs/apk/debug/app-debug.apk }
