@@ -74,7 +74,7 @@ public class MainActivity extends Activity {
                 : sort == 2 ? Comparator.comparingLong((Media m) -> m.size).reversed()
                 : Comparator.comparing((Media m) -> m.name, String.CASE_INSENSITIVE_ORDER);
         list.sort(order);
-        info.setText((folder == null ? "All folders" : folder) + " · " + list.size() + " items · " + SORTS[sort]);
+        info.setText("v2 · " + (folder == null ? "All folders" : folder) + " · " + list.size() + " items · " + SORTS[sort]);
         adapter.notifyDataSetChanged();
     }
 
