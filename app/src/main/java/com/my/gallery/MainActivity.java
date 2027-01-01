@@ -1,5 +1,6 @@
 package com.my.gallery;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Bitmap;
@@ -17,7 +18,12 @@ public class MainActivity extends Activity {
     private final LruCache<String, Bitmap> cache = new LruCache<String, Bitmap>((int) (Runtime.getRuntime().maxMemory() / 8)) {
         protected int sizeOf(String k, Bitmap b) { return b.getByteCount(); }
     };
-    private int tab = 0, size;
+    private int tab = 0, size, sort = 0;
+    private static final String[] SORTS = {"Date created", "Date modified", "Size", "Name"};
+    private String folder;
+    private Runnable pending;
+    private long pendingId;
+    private final Handler handler = new Handler(Looper.getMainLooper());
     private GridView grid;
     private TextView info;
 
@@ -31,11 +37,11 @@ public class MainActivity extends Activity {
         grid = new GridView(this);
         size = getResources().getDisplayMetrics().widthPixels / 3;
         grid.setNumColumns(3); grid.setAdapter(adapter);
-        grid.setOnItemClickListener((p, v, pos, id) -> {
-            Media.shown = new ArrayList<>(list);
-            startActivity(new Intent(this, ViewerActivity.class).putExtra("pos", pos));
-        });
-        root.addView(bar); root.addView(info); root.addView(grid);
+        grid.setOnItemClickListener((p, v, pos, id) -> tap(pos));
+        LinearLayout tools = new LinearLayout(this);
+        Media.button(tools, "Folders", v -> chooseFolder());
+        Media.button(tools, "Sort", v -> chooseSort());
+        root.addView(bar); root.addView(tools); root.addView(info); root.addView(grid);
         setContentView(root);
         String[] perms = Build.VERSION.SDK_INT >= 33
                 ? new String[]{"android.permission.READ_MEDIA_IMAGES", "android.permission.READ_MEDIA_VIDEO"}
@@ -48,18 +54,64 @@ public class MainActivity extends Activity {
 
     private void load() {
         list.clear();
-        String type = MediaStore.Files.FileColumns.MEDIA_TYPE;
+        String type = "media_type";
         try (Cursor c = getContentResolver().query(MediaStore.Files.getContentUri("external"),
-                new String[]{"_id", type}, type + " IN (1,3)", null, "date_added DESC")) {
+                new String[]{"_id", type, "_display_name", "_size", "date_added", "date_modified", "bucket_display_name", "datetaken"},
+                type + " IN (1,3)", null, null)) {
             while (c != null && c.moveToNext()) {
                 Media m = new Media(c.getLong(0), c.getInt(1) == 3);
+                m.name = "" + c.getString(2); m.size = c.getLong(3);
+                m.created = c.getLong(7) > 0 ? c.getLong(7) : c.getLong(4) * 1000;
+                m.modified = c.getLong(5); m.folder = c.getString(6) == null ? "Other" : c.getString(6);
                 if (tab == 1 && m.video || tab == 2 && !m.video) continue;
-                if (tab == 3 && !Media.favs(this).contains("" + m.id)) continue;
+                if (tab == 3 && !m.isFav(this)) continue;
+                if (folder != null && !folder.equals(m.folder)) continue;
                 list.add(m);
             }
         }
-        info.setText(list.isEmpty() ? "Nothing here. Check the app's photo permission." : list.size() + " items");
+        Comparator<Media> order = sort == 0 ? Comparator.comparingLong((Media m) -> m.created).reversed()
+                : sort == 1 ? Comparator.comparingLong((Media m) -> m.modified).reversed()
+                : sort == 2 ? Comparator.comparingLong((Media m) -> m.size).reversed()
+                : Comparator.comparing((Media m) -> m.name, String.CASE_INSENSITIVE_ORDER);
+        list.sort(order);
+        info.setText((folder == null ? "All folders" : folder) + " · " + list.size() + " items · " + SORTS[sort]);
         adapter.notifyDataSetChanged();
+    }
+
+    private void chooseFolder() {
+        String keep = folder; int keepTab = tab;
+        folder = null; tab = 0; load();
+        TreeMap<String, Integer> counts = new TreeMap<>();
+        for (Media m : list) counts.merge(m.folder, 1, Integer::sum);
+        folder = keep; tab = keepTab; load();
+        List<String> names = new ArrayList<>(counts.keySet()), labels = new ArrayList<>();
+        labels.add("All folders");
+        for (String n : names) labels.add(n + " (" + counts.get(n) + ")");
+        new AlertDialog.Builder(this).setTitle("Folders").setItems(labels.toArray(new String[0]), (d, i) -> {
+            folder = i == 0 ? null : names.get(i - 1); load();
+        }).show();
+    }
+
+    private void chooseSort() {
+        new AlertDialog.Builder(this).setTitle("Sort by").setItems(SORTS, (d, i) -> { sort = i; load(); }).show();
+    }
+
+    private void tap(int pos) {
+        Media m = list.get(pos);
+        if (pending != null && pendingId == m.id) {
+            handler.removeCallbacks(pending); pending = null;
+            m.toggleFav(this); load();
+            return;
+        }
+        if (pending != null) handler.removeCallbacks(pending);
+        List<Media> copy = new ArrayList<>(list);
+        pendingId = m.id;
+        pending = () -> {
+            pending = null;
+            Media.shown = copy;
+            startActivity(new Intent(this, ViewerActivity.class).putExtra("pos", pos));
+        };
+        handler.postDelayed(pending, ViewConfiguration.getDoubleTapTimeout());
     }
 
     private final BaseAdapter adapter = new BaseAdapter() {
@@ -78,7 +130,7 @@ public class MainActivity extends Activity {
             }
             Media m = list.get(i);
             ImageView iv = (ImageView) f.getChildAt(0);
-            ((TextView) f.getChildAt(1)).setText((m.video ? " ▶" : "") + (Media.favs(MainActivity.this).contains("" + m.id) ? " ♥" : ""));
+            ((TextView) f.getChildAt(1)).setText((m.video ? " ▶" : "") + (m.isFav(MainActivity.this) ? " ♥" : ""));
             String key = "" + m.id;
             iv.setTag(key); iv.setImageBitmap(cache.get(key));
             if (cache.get(key) == null) pool.execute(() -> {

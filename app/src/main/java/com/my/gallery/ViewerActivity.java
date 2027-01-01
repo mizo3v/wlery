@@ -1,5 +1,7 @@
 package com.my.gallery;
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.text.InputType;
 import android.content.Intent;
 import android.os.Bundle;
 import android.util.Size;
@@ -27,31 +29,46 @@ public class ViewerActivity extends Activity {
         root.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1));
         LinearLayout bar = new LinearLayout(this);
         Media.button(bar, "◀", v -> move(-1));
-        fav = Media.button(bar, "♡", v -> {
-            String k = "" + Media.shown.get(pos).id;
-            boolean on = Media.favs(this).contains(k);
-            if (on) Media.favs(this).edit().remove(k).apply();
-            else Media.favs(this).edit().putBoolean(k, true).apply();
-            fav.setText(on ? "♡" : "♥");
-        });
+        fav = Media.button(bar, "♡", v -> toggle());
         edit = Media.button(bar, "Edit", v -> startActivity(new Intent(this, EditActivity.class).setData(Media.shown.get(pos).uri())));
-        Media.button(bar, "Share", v -> {
-            Media m = Media.shown.get(pos);
-            Intent i = new Intent(Intent.ACTION_SEND).setType(m.video ? "video/*" : "image/*")
-                    .putExtra(Intent.EXTRA_STREAM, m.uri()).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(i, "Share"));
-        });
+        Media.button(bar, "🔒", v -> unlock());
         Media.button(bar, "▶", v -> move(1));
         root.addView(bar);
         setContentView(root);
         swipe = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            public boolean onDoubleTap(MotionEvent e) { toggle(); return true; }
+            public boolean onSingleTapConfirmed(MotionEvent e) { if (video.getVisibility() == View.VISIBLE) mc.show(); return true; }
             public boolean onFling(MotionEvent a, MotionEvent b, float vx, float vy) {
                 if (a != null && Math.abs(b.getX() - a.getX()) > 150 && Math.abs(vx) > Math.abs(vy)) move(vx < 0 ? 1 : -1);
                 return false;
             }
         });
         stage.setOnTouchListener((v, e) -> { swipe.onTouchEvent(e); return true; });
+        video.setOnTouchListener((v, e) -> { swipe.onTouchEvent(e); return true; });
         show();
+    }
+
+    private void toggle() {
+        Media m = Media.shown.get(pos);
+        m.toggleFav(this);
+        fav.setText(m.isFav(this) ? "♥" : "♡");
+    }
+
+    private void unlock() {
+        EditText box = new EditText(this);
+        box.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        new AlertDialog.Builder(this).setTitle("Password to share").setView(box)
+                .setPositiveButton("Share", (d, w) -> {
+                    if (box.getText().toString().equals("wpo")) share();
+                    else Toast.makeText(this, "Wrong password", Toast.LENGTH_SHORT).show();
+                }).setNegativeButton("Cancel", null).show();
+    }
+
+    private void share() {
+        Media m = Media.shown.get(pos);
+        Intent i = new Intent(Intent.ACTION_SEND).setType(m.video ? "video/*" : "image/*")
+                .putExtra(Intent.EXTRA_STREAM, m.uri()).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivity(Intent.createChooser(i, "Share"));
     }
 
     private void move(int d) {
@@ -65,7 +82,7 @@ public class ViewerActivity extends Activity {
         video.setVisibility(m.video ? View.VISIBLE : View.GONE);
         image.setVisibility(m.video ? View.GONE : View.VISIBLE);
         edit.setEnabled(!m.video);
-        fav.setText(Media.favs(this).contains("" + m.id) ? "♥" : "♡");
+        fav.setText(m.isFav(this) ? "♥" : "♡");
         if (m.video) { video.setVideoURI(m.uri()); video.start(); }
         else try { image.setImageBitmap(getContentResolver().loadThumbnail(m.uri(), new Size(2048, 2048), null)); }
         catch (Exception e) { image.setImageDrawable(null); }
