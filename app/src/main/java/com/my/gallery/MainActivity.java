@@ -52,7 +52,6 @@ public class MainActivity extends Activity {
         LinearLayout tools = new LinearLayout(this);
         Media.button(tools, "Folders", v -> chooseFolder());
         Media.button(tools, "Sort", v -> chooseSort());
-        Media.button(tools, "Import ♥", v -> importFavs());
         grid.setOnItemLongClickListener((p, v, pos, id) -> {
             if (pending != null) { handler.removeCallbacks(pending); pending = null; }
             toggleSelect(list.get(pos));
@@ -106,7 +105,7 @@ public class MainActivity extends Activity {
                 : sort == 2 ? Comparator.comparingLong((Media m) -> m.size).reversed()
                 : Comparator.comparing((Media m) -> m.name, String.CASE_INSENSITIVE_ORDER);
         list.sort(order);
-        info.setText("v6 · " + (folder == null ? "All folders" : folder) + " · " + list.size() + " items · " + SORTS[sort]);
+        info.setText("v7 · " + (folder == null ? "All folders" : folder) + " · " + list.size() + " items · " + SORTS[sort]);
         adapter.notifyDataSetChanged();
     }
 
@@ -142,20 +141,6 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setCustomTitle(drop)
                 .setAdapter(rows, (d, i) -> { folder = i == 0 ? null : names.get(i - 1); selected.clear(); load(); })
                 .show();
-    }
-
-    private void importFavs() {
-        String keep = folder; int keepTab = tab;
-        folder = null; tab = 0; load();
-        Set<Long> ids = new HashSet<>();
-        try (Cursor c = getContentResolver().query(MediaStore.Files.getContentUri("external"),
-                new String[]{"_id"}, "is_favorite = 1", null, null)) {
-            while (c != null && c.moveToNext()) ids.add(c.getLong(0));
-        }
-        int found = 0;
-        for (Media m : list) if (ids.contains(m.id)) { found++; if (!m.isFav(this)) m.toggleFav(this); }
-        folder = keep; tab = keepTab; load();
-        say(found == 0 ? "No shared favorites found" : found + " favorite(s) imported");
     }
 
     private List<Media> picked() {
