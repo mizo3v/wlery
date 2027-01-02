@@ -5,6 +5,10 @@ import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.text.InputType;
 import android.content.Intent;
+import android.database.Cursor;
+import android.graphics.ImageDecoder;
+import android.net.Uri;
+import java.util.ArrayList;
 import android.os.Bundle;
 import android.util.Size;
 import android.view.*;
@@ -25,6 +29,8 @@ public class ViewerActivity extends Activity {
 
     public void onCreate(Bundle s) {
         super.onCreate(s);
+        Uri in = getIntent().getData();
+        if (Intent.ACTION_VIEW.equals(getIntent().getAction()) && in != null) openOutside(in);
         if (Media.shown.isEmpty()) { finish(); return; }
         pos = getIntent().getIntExtra("pos", 0);
         LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL);
@@ -150,6 +156,18 @@ public class ViewerActivity extends Activity {
         startActivity(Intent.createChooser(i, "Share"));
     }
 
+    private void openOutside(Uri in) {
+        String type = getIntent().getType() != null ? getIntent().getType() : getContentResolver().getType(in);
+        Media m = new Media(-1, type != null && type.startsWith("video"));
+        m.outside = in;
+        m.name = "" + in.getLastPathSegment();
+        try (Cursor c = getContentResolver().query(in, new String[]{"_display_name", "_size"}, null, null, null)) {
+            if (c != null && c.moveToFirst()) { m.name = "" + c.getString(0); m.size = c.getLong(1); }
+        } catch (Exception ignored) { }
+        Media.shown = new ArrayList<>();
+        Media.shown.add(m);
+    }
+
     private void move(int d) {
         int n = pos + d;
         if (n >= 0 && n < Media.shown.size()) { pos = n; show(); }
@@ -164,6 +182,10 @@ public class ViewerActivity extends Activity {
         fav.setText(m.isFav(this) ? "♥" : "♡");
         if (m.video) { video.setVideoURI(m.uri()); video.start(); }
         else try { image.setImageBitmap(getContentResolver().loadThumbnail(m.uri(), new Size(2048, 2048), null)); }
-        catch (Exception e) { image.setImageDrawable(null); }
+        catch (Exception e) {
+            try { image.setImageBitmap(ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(), m.uri()),
+                    (d, i, s) -> d.setTargetSampleSize(Math.max(1, Math.max(i.getSize().getWidth(), i.getSize().getHeight()) / 2048)))); }
+            catch (Exception x) { image.setImageDrawable(null); }
+        }
     }
 }

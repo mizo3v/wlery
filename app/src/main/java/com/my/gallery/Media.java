@@ -12,7 +12,9 @@ class Media {
     Media(long id, boolean video) { this.id = id; this.video = video; }
     static List<Media> shown = new ArrayList<>();
 
+    android.net.Uri outside;
     Uri uri() {
+        if (outside != null) return outside;
         return ContentUris.withAppendedId(video ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI
                 : MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id);
     }
